@@ -1,0 +1,51 @@
+{
+  "name": "parookaville-sets",
+  "productName": "Parookaville Sets",
+  "version": "1.1.0",
+  "description": "Find Parookaville live sets on YouTube and sort them into a timetable by day, stage and time.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "local.parookaville.sets",
+    "productName": "Parookaville Sets",
+    "files": [
+      "main.js",
+      "preload.js",
+      "youtube.js",
+      "player-main.js",
+      "renderer/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "Parookaville-Sets-Setup-${version}.exe"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.music"
+    },
+    "icon": "build/icon.png"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Parookaville Sets"
+}
