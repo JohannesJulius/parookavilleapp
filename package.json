@@ -1,7 +1,7 @@
 {
   "name": "parookaville-sets",
   "productName": "Parookaville Sets",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Find Parookaville live sets on YouTube and sort them into a timetable by day, stage and time.",
   "main": "main.js",
   "private": true,
@@ -18,6 +18,8 @@
       "preload.js",
       "youtube.js",
       "player-main.js",
+      "updater.js",
+      "clips.js",
       "renderer/**/*"
     ],
     "win": {
@@ -41,11 +43,21 @@
       "target": "dmg",
       "category": "public.app-category.music"
     },
-    "icon": "build/icon.png"
+    "icon": "build/icon.png",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "JohannesJulius",
+        "repo": "parookavilleapp"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0"
   },
-  "author": "Parookaville Sets"
+  "author": "Parookaville Sets",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }

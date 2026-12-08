@@ -53,7 +53,12 @@ function hue(name) {
 const dayLabel = (id) => (DAYS.find((d) => d.id === id) || {}).label || '';
 const dayShort = (id) => (DAYS.find((d) => d.id === id) || {}).short || '';
 const sets = () => Object.values(state.sets);
-const sorted = () => sets().filter((s) => s.status === 'sorted');
+const isClip = (s) => s && s.kind === 'clip';
+// Timetable sets (YouTube + blank slots). Your own videos are kept apart.
+const sorted = () => sets().filter((s) => s.status === 'sorted' && !isClip(s));
+const myClips = () => sets().filter((s) => isClip(s) && s.status === 'sorted');
+const newClips = () => sets().filter((s) => isClip(s) && s.status === 'inbox');
+const startMinOf = (s) => toMin(s.start) + (isClip(s) ? (s.sec || 0) / 60 : 0);
 const SLOT_DEFAULT_MIN = 60;
 const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
 // A blank slot without its own end time ends when the next slot on the same stage starts.
@@ -67,6 +72,7 @@ function smartEnd(s) {
 const isAutoEnd = (s) => s.placeholder && !s.end;
 const endMin = (s) => {
   const st = toMin(s.start);
+  if (isClip(s)) return startMinOf(s) + Math.max(1, (s.duration || 60) / 60);
   if (isAutoEnd(s)) return smartEnd(s);
   let en = toMin(s.end);
   if (en == null) en = st + Math.round((s.duration || 3600) / 60);
@@ -189,8 +195,11 @@ function renderStatus() {
 /* ---------- rendering ---------- */
 function renderCounts() {
   const all = sets();
-  $('#c-inbox').textContent = all.filter((s) => s.status === 'inbox').length || '';
-  $('#c-sorted').textContent = all.filter((s) => s.status === 'sorted').length || '';
+  $('#c-inbox').textContent = all.filter((s) => s.status === 'inbox' && !isClip(s)).length || '';
+  $('#c-sorted').textContent = sorted().length || '';
+  const toSort = newClips().length;
+  $('#c-clips').textContent = toSort || myClips().length || '';
+  $('#c-clips').classList.toggle('hot', !!toSort);
   $('#c-hidden').textContent = all.filter((s) => s.status === 'hidden').length || '';
   document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#stages-dl').innerHTML = allStages().map((s) => `<option value="${esc(s)}">`).join('');
@@ -207,12 +216,14 @@ function render() {
   renderCounts();
   const main = $('#main');
   const scroll = main.scrollTop;
-  main.innerHTML = ({ inbox: renderInbox, timetable: renderTimetable, library: renderLibrary, hidden: renderHidden, settings: renderSettings }[view])();
+  main.innerHTML = ({ inbox: renderInbox, timetable: renderTimetable, library: renderLibrary, hidden: renderHidden, settings: renderSettings, clips: renderClips }[view])();
   main.scrollTop = scroll;
   if (view === 'timetable') {
     scrollTimetableToNow();
     tick();
   }
+  if (view === 'clips' || view === 'timetable') queueThumbs();
+  if (view === 'settings') drawUpdate();
 }
 
 function formFields(s) {
@@ -225,13 +236,13 @@ function formFields(s) {
       <label>Day<select class="input ${miss(s.day)}" data-f="day">${dayOpts}</select></label>
       <label>Stage<input class="input ${miss(s.stage)}" data-f="stage" list="stages-dl" value="${esc(s.stage)}" placeholder="Stage"></label>
       <label>Start<input class="input ${miss(s.start)}" data-f="start" type="time" value="${esc(s.start)}"></label>
-      <label>End${s.placeholder ? ' <span class="auto-hint">empty = auto</span>' : ''}<input class="input" data-f="end" type="time" value="${esc(s.end)}"></label>
+      <label><span>End${s.placeholder ? ' <span class="auto-hint">empty = auto</span>' : ''}</span><input class="input" data-f="end" type="time" value="${esc(s.end)}"></label>
     </div>`;
 }
 
 function renderInbox() {
   const q = ui.inboxQuery.toLowerCase();
-  let list = sets().filter((s) => s.status === 'inbox' && (!q || `${s.title} ${s.channel} ${s.artist}`.toLowerCase().includes(q)));
+  let list = sets().filter((s) => s.status === 'inbox' && !isClip(s) && (!q || `${s.title} ${s.channel} ${s.artist}`.toLowerCase().includes(q)));
   if (ui.inboxSort === 'new') list.sort((a, b) => b.addedAt - a.addedAt || a.title.localeCompare(b.title));
   else if (ui.inboxSort === 'year') list.sort((a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
   else list.sort((a, b) => (a.artist || a.title).localeCompare(b.artist || b.title));
@@ -274,22 +285,26 @@ function renderInbox() {
 
 function ttData() {
   const all = sorted();
-  const years = [...new Set(all.map((s) => Number(s.year)))].sort((a, b) => b - a);
+  const clipsAll = myClips().filter((c) => c.day && c.stage);
+  const both = [...all, ...clipsAll];
+  const years = [...new Set(both.map((s) => Number(s.year)))].sort((a, b) => b - a);
   if (!years.includes(Number(ui.ttYear))) ui.ttYear = years[0] ?? null;
-  const yearSets = all.filter((s) => Number(s.year) === Number(ui.ttYear));
-  const days = DAYS.filter((d) => yearSets.some((s) => s.day === d.id));
+  const yearItems = both.filter((s) => Number(s.year) === Number(ui.ttYear));
+  const days = DAYS.filter((d) => yearItems.some((s) => s.day === d.id));
   if (!days.some((d) => d.id === ui.ttDay)) ui.ttDay = days[0]?.id ?? null;
-  const daySets = yearSets.filter((s) => s.day === ui.ttDay);
+  const daySets = all.filter((s) => Number(s.year) === Number(ui.ttYear) && s.day === ui.ttDay);
+  const dayClips = clipsAll.filter((s) => Number(s.year) === Number(ui.ttYear) && s.day === ui.ttDay);
   const order = allStages();
-  const stages = [...new Set(daySets.map((s) => s.stage))].sort((a, b) => {
+  const stages = [...new Set([...daySets, ...dayClips].map((s) => s.stage))].sort((a, b) => {
     const ia = order.indexOf(a), ib = order.indexOf(b);
     return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.localeCompare(b);
   });
-  return { years, days, daySets, stages };
+  return { years, days, daySets, dayClips, stages };
 }
 
 function renderTimetable() {
-  const { years, days, daySets, stages } = ttData();
+  const { years, days, daySets, dayClips, stages } = ttData();
+  const items = [...daySets, ...dayClips];
   const head = `<div class="page-head"><div><h1>Timetable</h1><div class="sub">Click anywhere in a set to start playing from that moment. Double-click an empty spot to add a blank slot.</div></div>
     <div class="spacer"></div><div class="toolbar"><button class="btn" data-action="add-slot">＋ Blank slot</button></div></div>`;
   if (!years.length) {
@@ -298,8 +313,8 @@ function renderTimetable() {
   }
   if (!ui.tuneStage || !stages.includes(ui.tuneStage)) ui.tuneStage = '';
 
-  const minT = Math.floor(Math.min(...daySets.map((s) => toMin(s.start))) / 60) * 60;
-  const maxT = Math.ceil(Math.max(...daySets.map(endMin)) / 60) * 60;
+  const minT = Math.floor(Math.min(...items.map((s) => toMin(s.start))) / 60) * 60;
+  const maxT = Math.ceil(Math.max(...items.map(endMin)) / 60) * 60;
   const height = (maxT - minT) * PX_PER_MIN;
   ui.ttRange = { minT, maxT };
 
@@ -323,7 +338,13 @@ function renderTimetable() {
         <div class="bprog"></div><div class="hoverline"></div><div class="hovertime"></div>
         <div class="a">${esc(s.artist)}</div><div class="t">${s.start} – ${fromMin(en)}</div></div>`;
     }).join('');
-    return `<div class="tt-col" data-stage="${esc(stage)}" style="height:${height}px">${lines}${blocks}</div>`;
+    const marks = dayClips.filter((c) => c.stage === stage).map((c) => {
+      const top = (startMinOf(c) - minT) * PX_PER_MIN;
+      const h = Math.max(22, ((c.duration || 60) / 60) * PX_PER_MIN);
+      return `<div class="clipmark ${player.current === c.id ? 'playing' : ''}" data-id="${c.id}" data-action="play" style="top:${top}px;height:${h}px" title="Your video · ${clipTime(c)} · ${fmtDur(c.duration)}${clipArtist(c) ? ' · ' + esc(clipArtist(c)) : ''}">
+        <span class="cm-ico">●</span><span class="cm-t">${clipTime(c)}</span></div>`;
+    }).join('');
+    return `<div class="tt-col" data-stage="${esc(stage)}" style="height:${height}px">${lines}${blocks}${marks}</div>`;
   }).join('');
 
   const tmpl = `64px repeat(${stages.length}, minmax(190px, 1fr))`;
@@ -422,6 +443,11 @@ function renderSettings() {
         <div><button class="btn primary" data-action="search" ${searching ? 'disabled' : ''}>⟳ Search now</button></div>
       </div>
       <div class="panel">
+        <h3>App updates</h3>
+        <p class="hint">The app checks for new versions on its own and installs them when you restart it.</p>
+        <div id="update-box" class="update-box"></div>
+      </div>
+      <div class="panel">
         <h3>Your data</h3>
         <p class="hint">Everything is stored in one file on this computer:<br><code style="user-select:text" id="data-path"></code></p>
         <div class="toolbar">
@@ -484,6 +510,15 @@ function updateField(id, f, value, root) {
   const s = state.sets[id];
   if (f === 'year') value = value ? Number(value) : '';
   s[f] = value;
+  if (isClip(s)) {
+    if (f === 'start') s.sec = 0;
+    if (f === 'stage' || f === 'day' || f === 'start' || f === 'year') {
+      const a = root?.querySelector('[data-f="artist"]');
+      if (a) a.placeholder = artistAt(s) || 'Unknown';
+    }
+    save();
+    return;
+  }
   if (f === 'start' && value && s.duration && (!s.end || s._autoEnd)) {
     s.end = fromMin(toMin(value) + Math.round(s.duration / 60));
     s._autoEnd = true;
@@ -576,6 +611,18 @@ document.addEventListener('click', (e) => {
   const s = state.sets[id];
 
   if (a === 'search') runSearch();
+  else if (a === 'import-clips') importClips();
+  else if (a === 'clip-save') saveClip(id, holder);
+  else if (a === 'clip-edit') { s.status = 'inbox'; save(); render(); }
+  else if (a === 'clip-remove') {
+    delete state.sets[id];
+    if (player.current === id) stopLocal();
+    save();
+    render();
+    toast('Removed from the app. The video file itself was not touched.');
+  } else if (a === 'clip-folder') bridge.clips?.reveal(s.file);
+  else if (a === 'update-check') bridge.update?.check().then(drawUpdate);
+  else if (a === 'update-install') bridge.update?.install();
   else if (a === 'play') playSet(id, 0);
   else if (a === 'yt') bridge.openExternal(`https://www.youtube.com/watch?v=${id}`);
   else if (a === 'hide') {
@@ -656,7 +703,7 @@ document.addEventListener('input', (e) => {
   if (t.dataset.f) {
     const card = t.closest('[data-id]');
     updateField(card.dataset.id, t.dataset.f, t.value, card);
-    t.classList.toggle('missing', !t.value && t.dataset.f !== 'end');
+    t.classList.toggle('missing', !t.value && t.dataset.f !== 'end' && !t.hasAttribute('data-optional'));
     return;
   }
   if (t.id === 'inbox-q') {
@@ -717,7 +764,7 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.dataset?.f && !e.target.closest('.modal')) {
-    e.target.closest('.card')?.querySelector('[data-action="file"]')?.click();
+    e.target.closest('.card')?.querySelector('[data-action="file"],[data-action="clip-save"]')?.click();
   }
   if (e.key === 'Escape') {
     $('#modal-root').innerHTML = '';
@@ -731,7 +778,7 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('dblclick', (e) => {
   const col = e.target.closest('.tt-col');
-  if (!col || e.target.closest('.block') || !ui.ttRange) return;
+  if (!col || e.target.closest('.block,.clipmark') || !ui.ttRange) return;
   const y = e.clientY - col.getBoundingClientRect().top;
   const minute = Math.round((ui.ttRange.minT + y / PX_PER_MIN) / 15) * 15;
   openEdit(null, newSlot({ stage: col.dataset.stage, start: fromMin(minute) }));
@@ -753,11 +800,12 @@ document.addEventListener('mousemove', (e) => {
 
 /* ---------- player ---------- */
 // The video itself is a native YouTube view placed over #video-wrap by the main process.
-const player = { current: null, started: false, last: null, endedHandled: false, errShown: false };
+const player = { current: null, started: false, last: null, endedHandled: false, errShown: false, mode: 'yt' };
+const localVideo = () => $('#local-video');
 
 function sendBounds() {
   if (!bridge.player) return;
-  if (!player.started) return bridge.player.bounds({ x: 0, y: 0, width: 0, height: 0 });
+  if (!player.started || player.mode === 'local') return bridge.player.bounds({ x: 0, y: 0, width: 0, height: 0 });
   const r = $('#video-wrap').getBoundingClientRect();
   bridge.player.bounds({ x: r.left, y: r.top, width: r.width, height: r.height });
 }
@@ -778,15 +826,60 @@ function playSet(id, startSec = 0) {
   player.errShown = false;
   player.last = null;
   $('#player').classList.add('has-video');
+  if (isClip(s)) {
+    if (player.mode === 'yt') bridge.player.cmd('pause');
+    player.mode = 'local';
+    $('#player').classList.add('local');
+    const v = localVideo();
+    bridge.clips.register(s.id, s.file).then(() => {
+      v.src = `/media/${encodeURIComponent(s.id)}`;
+      v.currentTime = Math.max(0, startSec);
+      v.play().catch(() => {});
+    });
+  } else {
+    stopLocal(true);
+    player.mode = 'yt';
+    bridge.player.load(id, Math.max(0, Math.floor(startSec)));
+  }
   requestAnimationFrame(sendBounds);
-  bridge.player.load(id, Math.max(0, Math.floor(startSec)));
   updateNowPlaying();
   highlightPlaying();
 }
 
+function stopLocal(keepState) {
+  const v = localVideo();
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  $('#player').classList.remove('local');
+  if (!keepState && player.mode === 'local') {
+    player.started = false;
+    player.current = null;
+    $('#player').classList.remove('has-video');
+    $('#np-artist').textContent = 'Pick a set';
+    $('#np-sub').textContent = 'Click a block in the timetable to tune in';
+  }
+}
+
+async function playerState() {
+  if (player.mode !== 'local') return bridge.player.state();
+  const v = localVideo();
+  if (!v.src) return null;
+  return { t: v.currentTime, d: v.duration || 0, paused: v.paused, ended: v.ended, ad: false, loading: v.readyState < 1 && !v.error };
+}
+
+function playerCmd(cmd, arg) {
+  if (player.mode !== 'local') return bridge.player.cmd(cmd, arg);
+  const v = localVideo();
+  if (cmd === 'play') return v.play().catch(() => {});
+  if (cmd === 'pause') return Promise.resolve(v.pause());
+  if (cmd === 'seek') { v.currentTime = arg; return Promise.resolve(); }
+  return Promise.resolve();
+}
+
 async function pollPlayer() {
   if (!player.started || !bridge.player) return;
-  const st = await bridge.player.state();
+  const st = await playerState();
   player.last = st;
   if (!st || st.loading) return drawPlayer();
   if (st.err && !player.errShown) {
@@ -799,10 +892,10 @@ async function pollPlayer() {
     player.endedHandled = true;
     const nxt = $('#radio').checked && neighbour(1);
     if (nxt) {
-      toast(`Up next on ${esc(nxt.stage)}: <b>${esc(nxt.artist)}</b>`);
+      toast(isClip(nxt) ? `Next video: ${esc(nxt.stage)} · ${clipTime(nxt)}` : `Up next on ${esc(nxt.stage)}: <b>${esc(nxt.artist)}</b>`);
       return playSet(nxt.id, 0);
     }
-    bridge.player.cmd('pause');
+    playerCmd('pause');
   }
   drawPlayer();
 }
@@ -810,6 +903,11 @@ async function pollPlayer() {
 function neighbour(dir) {
   const s = state.sets[player.current];
   if (!s || s.status !== 'sorted') return null;
+  if (isClip(s)) {
+    // Your videos play in the order you filmed them that night, across stages.
+    const night = myClips().filter((x) => Number(x.year) === Number(s.year) && x.day === s.day).sort((a, b) => startMinOf(a) - startMinOf(b));
+    return night[night.findIndex((x) => x.id === s.id) + dir] || null;
+  }
   const same = sorted().filter((x) => Number(x.year) === Number(s.year) && x.day === s.day && x.stage === s.stage && (!x.placeholder || x.id === s.id)).sort((a, b) => toMin(a.start) - toMin(b.start));
   return same[same.findIndex((x) => x.id === s.id) + dir] || null;
 }
@@ -817,8 +915,10 @@ function neighbour(dir) {
 function updateNowPlaying() {
   const s = state.sets[player.current];
   if (!s) return;
-  $('#np-artist').textContent = s.artist || s.title;
-  $('#np-sub').textContent = s.status === 'sorted'
+  $('#np-artist').textContent = isClip(s) ? clipArtist(s) || 'My video' : s.artist || s.title;
+  $('#np-sub').textContent = isClip(s)
+    ? `Your video · ${s.stage || 'no stage yet'} · ${dayLabel(s.day)} ${s.year} · ${clipTime(s)}`
+    : s.status === 'sorted'
     ? `${s.stage} · ${dayLabel(s.day)} ${s.year} · ${s.start}–${fromMin(endMin(s))}`
     : `${s.channel} · not sorted yet`;
   $('#btn-prev').disabled = !neighbour(-1);
@@ -827,13 +927,13 @@ function updateNowPlaying() {
 
 function highlightPlaying() {
   document.querySelectorAll('.playing').forEach((x) => x.classList.remove('playing'));
-  document.querySelectorAll(`[data-id="${player.current}"]`).forEach((x) => (x.classList.contains('block') || x.matches('tr,.card')) && x.classList.add('playing'));
+  document.querySelectorAll(`[data-id="${player.current}"]`).forEach((x) => x.matches('.block,.clipmark,.clip-tile,tr,.card') && x.classList.add('playing'));
 }
 
 function togglePlay() {
   const st = player.last;
   if (!st || st.loading) return;
-  bridge.player.cmd(st.paused ? 'play' : 'pause').then(pollPlayer);
+  playerCmd(st.paused ? 'play' : 'pause').then(pollPlayer);
 }
 
 function drawPlayer() {
@@ -853,12 +953,13 @@ function drawPlayer() {
   $('#t-dur').textContent = fmtDur(dur);
   $('#bar-fill').style.width = dur ? `${(cur / dur) * 100}%` : '0';
   if (s && s.status === 'sorted' && s.start) {
-    const minute = toMin(s.start) + cur / 60;
+    const minute = startMinOf(s) + cur / 60;
     $('#clock').textContent = fromMin(minute);
-    const block = document.querySelector(`.block[data-id="${s.id}"]`);
+    const block = document.querySelector(`.block[data-id="${s.id}"],.clipmark[data-id="${s.id}"]`);
     if (block && ui.ttRange && nl) {
-      const len = endMin(s) - toMin(s.start);
-      block.querySelector('.bprog').style.height = `${Math.min(100, (cur / 60 / len) * 100)}%`;
+      const len = endMin(s) - startMinOf(s);
+      const bp = block.querySelector('.bprog');
+      if (bp) bp.style.height = `${Math.min(100, (cur / 60 / len) * 100)}%`;
       nl.style.display = 'block';
       nl.style.top = `${(minute - ui.ttRange.minT) * PX_PER_MIN + (document.querySelector('.tt-col')?.offsetTop || 0)}px`;
     } else if (nl) nl.style.display = 'none';
@@ -875,15 +976,26 @@ $('#btn-prev').onclick = () => { const n = neighbour(-1); if (n) playSet(n.id, 0
 $('#btn-expand').onclick = () => setExpanded(!$('#player').classList.contains('expanded'));
 $('#btn-yt').onclick = () => {
   if (!player.current) return;
+  const s = state.sets[player.current];
+  if (isClip(s)) return bridge.clips?.reveal(s.file);
   const t = Math.floor(player.last?.t || 0);
   bridge.player?.cmd('pause');
   bridge.openExternal(`https://www.youtube.com/watch?v=${player.current}&t=${t}s`);
 };
+$('#local-video').addEventListener('error', () => {
+  const s = state.sets[player.current];
+  if (!isClip(s) || player.errShown) return;
+  player.errShown = true;
+  bridge.clips.exists(s.file).then((ok) => {
+    toast(ok ? `This video's format can't be played in the app: ${esc(s.title)}` : `Video file not found. Was it moved or deleted?<br><small>${esc(s.file)}</small>`, 8000);
+  });
+});
+$('#local-video').addEventListener('dblclick', () => setExpanded(!$('#player').classList.contains('expanded')));
 $('#bar').onclick = (e) => {
   const st = player.last;
   if (!st || !st.d || st.ad) return;
   const r = e.currentTarget.getBoundingClientRect();
-  bridge.player.cmd('seek', ((e.clientX - r.left) / r.width) * st.d).then(pollPlayer);
+  playerCmd('seek', ((e.clientX - r.left) / r.width) * st.d).then(pollPlayer);
 };
 $('#radio').onchange = (e) => { state.settings.radio = e.target.checked; save(); };
 
@@ -905,5 +1017,308 @@ function normalize(data) {
   renderStatus();
   new MutationObserver(() => { const p = $('#data-path'); if (p && !p.textContent) p.textContent = path; }).observe($('#main'), { childList: true });
   setInterval(pollPlayer, 1000);
+  if (bridge.update) {
+    bridge.update.onStatus((st) => { updateStatus = st; drawUpdate(); });
+    updateStatus = await bridge.update.status();
+    drawUpdate();
+  }
   if (state.settings.autoSearch && Date.now() - state.settings.lastSearch > 6 * 3600e3) runSearch();
 })();
+
+/* ---------- your own videos ---------- */
+const WEEKDAY_TO_DAY = { 4: 'thu', 5: 'fri', 6: 'sat', 0: 'sun' };
+
+// "2025-07-19T22:41:12" -> festival year/day (after-midnight belongs to the night before) and time
+function festivalFromRecorded(rec) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/.exec(rec || '');
+  if (!m) return {};
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  const night = new Date(d);
+  if (d.getHours() < DAY_ROLLOVER_H) night.setDate(night.getDate() - 1);
+  return {
+    year: night.getFullYear(),
+    day: WEEKDAY_TO_DAY[night.getDay()] || '',
+    start: `${m[4]}:${m[5]}`,
+    sec: +m[6],
+  };
+}
+
+const clipTime = (c) => (c.start ? `${c.start}${c.sec ? ':' + String(c.sec).padStart(2, '0') : ''}` : '--:--');
+
+function recordedLabel(c) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d:\d\d)/.exec(c.recorded || '');
+  if (!m) return 'Recording time unknown';
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return `Filmed ${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${m[4]}`;
+}
+
+// Which set was on at that stage when the video was filmed?
+function artistAt(c) {
+  if (!c.stage || !c.day || !c.start) return '';
+  const minute = startMinOf(c);
+  const hit = sorted().find((s) => Number(s.year) === Number(c.year) && s.day === c.day && s.stage === c.stage && toMin(s.start) <= minute && endMin(s) > minute);
+  return hit ? hit.artist : '';
+}
+const clipArtist = (c) => c.artist || artistAt(c);
+
+async function importClips() {
+  if (!bridge.clips) return toast('Importing videos only works in the desktop app');
+  const list = await bridge.clips.pick();
+  if (list.length) addProbed(list);
+}
+
+// The closest stage you already used around that time is a good first guess.
+function guessClipStage(c) {
+  const near = sets()
+    .filter((x) => isClip(x) && x.id !== c.id && x.stage && Number(x.year) === Number(c.year) && x.day === c.day && c.start && x.start)
+    .map((x) => ({ x, gap: Math.abs(startMinOf(x) - startMinOf(c)) }))
+    .filter((o) => o.gap <= 20)
+    .sort((a, b) => a.gap - b.gap)[0];
+  return near ? near.x.stage : '';
+}
+
+function addProbed(list) {
+  const known = new Set(sets().filter(isClip).map((c) => (c.file || '').toLowerCase()));
+  let added = 0, dupes = 0;
+  for (const p of list) {
+    if (p.error) continue;
+    if (known.has(p.file.toLowerCase())) { dupes++; continue; }
+    const c = {
+      id: 'clip-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      kind: 'clip', status: 'inbox', file: p.file, title: p.name, channel: 'Your video',
+      recorded: p.recorded, source: p.source, duration: p.duration || 0, thumb: '', addedAt: Date.now(),
+      artist: '', stage: '', end: '', ...festivalFromRecorded(p.recorded),
+    };
+    c.stage = guessClipStage(c);
+    state.sets[c.id] = c;
+    known.add(p.file.toLowerCase());
+    bridge.clips.register(c.id, c.file);
+    added++;
+  }
+  save();
+  view = 'clips';
+  $('#main').scrollTop = 0;
+  render();
+  if (added) toast(`<b>${added}</b> video${added > 1 ? 's' : ''} imported. Add the stage and they're sorted.`);
+  if (dupes) toast(`${dupes} video${dupes > 1 ? 's were' : ' was'} already in the app`);
+}
+
+function saveClip(id, card) {
+  const c = state.sets[id];
+  const missing = ['stage', 'day', 'year', 'start'].filter((f) => !c[f]);
+  if (missing.length) {
+    card?.querySelectorAll('[data-f]').forEach((i) => i.classList.toggle('missing', missing.includes(i.dataset.f)));
+    card?.querySelector('[data-f="' + missing[0] + '"]')?.focus();
+    return toast(missing.includes('stage') ? 'Which stage was this at?' : 'Fill in the day, year and time');
+  }
+  c.status = 'sorted';
+  learnStage(c.stage);
+  // Videos filmed within 20 minutes of this one were probably at the same stage.
+  for (const o of newClips()) {
+    if (!o.stage && Number(o.year) === Number(c.year) && o.day === c.day && o.start && Math.abs(startMinOf(o) - startMinOf(c)) <= 20) o.stage = c.stage;
+  }
+  save();
+  toast(`Saved: ${esc(c.stage)} · ${dayLabel(c.day)} ${clipTime(c)}${artistAt(c) ? ` · <b>${esc(artistAt(c))}</b>` : ''}`);
+  if (card) {
+    card.style.transition = 'opacity .2s, transform .2s';
+    card.style.opacity = '0';
+    card.style.transform = 'translateX(30px)';
+    setTimeout(() => {
+      render();
+      $('.clip-card [data-f="stage"]')?.focus();
+    }, 180);
+  } else render();
+}
+
+function clipFields(c) {
+  const dayOpts = ['<option value="">—</option>', ...DAYS.map((d) => `<option value="${d.id}" ${c.day === d.id ? 'selected' : ''}>${d.label}</option>`)].join('');
+  const miss = (v) => (v ? '' : 'missing');
+  return `
+    <div class="form clip-form">
+      <label>Stage<input class="input ${miss(c.stage)}" data-f="stage" list="stages-dl" value="${esc(c.stage)}" placeholder="Which stage?"></label>
+      <label>Day<select class="input ${miss(c.day)}" data-f="day">${dayOpts}</select></label>
+      <label>Year<input class="input ${miss(c.year)}" data-f="year" type="number" min="2015" max="2100" value="${esc(c.year)}"></label>
+      <label>Time<input class="input ${miss(c.start)}" data-f="start" type="time" value="${esc(c.start)}"></label>
+      <label><span>Artist <span class="auto-hint">optional</span></span><input class="input" data-f="artist" data-optional value="${esc(c.artist)}" placeholder="${esc(artistAt(c) || 'From the timetable')}"></label>
+    </div>`;
+}
+
+const thumbHtml = (c) => `<img class="lthumb" ${c.thumb ? `src="${c.thumb}"` : ''} alt="">`;
+
+function renderClips() {
+  const fresh = newClips().sort((a, b) => (a.recorded || '').localeCompare(b.recorded || ''));
+  const done = myClips();
+  const head = `
+    <div class="page-head">
+      <div><h1>My videos</h1><div class="sub">Your own videos from the festival, sorted by stage and time. The files stay where they are on your computer.</div></div>
+      <div class="spacer"></div>
+      <div class="toolbar"><button class="btn primary" data-action="import-clips">＋ Import videos</button></div>
+    </div>`;
+  if (!fresh.length && !done.length) {
+    return head + `<div class="empty drop-zone"><div class="big">🎥</div><h3>Bring your own festival videos</h3>
+      <div>Import videos from your phone or camera, or drag them into this window. The app reads when each one was filmed,<br>so you only have to say which stage you were at.</div>
+      <div style="margin-top:16px"><button class="btn primary" data-action="import-clips">Import videos</button></div></div>`;
+  }
+  let html = head;
+  if (fresh.length) {
+    html += `<h2 class="sec-h">New videos <span class="muted">· add the stage, then press Enter</span></h2><div class="inbox-list">${fresh.map((c) => `
+      <div class="card clip-card ${player.current === c.id ? 'playing' : ''}" data-id="${c.id}">
+        <div class="thumb lthumb-wrap" data-action="play">${thumbHtml(c)}<span class="dur">${c.duration ? fmtDur(c.duration) : '🎥'}</span><div class="playov">▶</div></div>
+        <div class="info">
+          <div class="title">${esc(c.title)}</div>
+          <div class="meta">${recordedLabel(c)} · <span class="${c.source === 'file date' ? 'warn' : ''}">${c.source === 'file date' ? 'from the file date, please check' : 'from the ' + esc(c.source || 'file')}</span></div>
+          ${clipFields(c)}
+        </div>
+        <div class="actions">
+          <button class="btn primary" data-action="clip-save">Save</button>
+          <button class="btn ghost" data-action="clip-remove">Remove</button>
+        </div>
+      </div>`).join('')}</div>`;
+  }
+  if (done.length) {
+    const order = allStages();
+    const groups = {};
+    for (const c of done) (groups[`${c.year}|${c.day}`] ||= []).push(c);
+    const keys = Object.keys(groups).sort((a, b) => {
+      const [ya, da] = a.split('|'), [yb, db] = b.split('|');
+      return yb - ya || DAYS.findIndex((d) => d.id === da) - DAYS.findIndex((d) => d.id === db);
+    });
+    html += keys.map((k) => {
+      const [y, d] = k.split('|');
+      const byStage = {};
+      for (const c of groups[k]) (byStage[c.stage] ||= []).push(c);
+      const stages = Object.keys(byStage).sort((a, b) => ((order.indexOf(a) + 1) || 999) - ((order.indexOf(b) + 1) || 999) || a.localeCompare(b));
+      return `<h2 class="sec-h">${dayLabel(d)} ${y} <span class="muted">· ${groups[k].length} video${groups[k].length > 1 ? 's' : ''}</span></h2>
+        ${stages.map((st) => `<div class="stage-group"><div class="sg-h"><span class="dot" style="background:hsl(${hue(st)},85%,62%)"></span>${esc(st)}</div>
+          <div class="tiles">${byStage[st].sort((a, b) => startMinOf(a) - startMinOf(b)).map((c) => `
+            <div class="clip-tile ${player.current === c.id ? 'playing' : ''}" data-id="${c.id}">
+              <div class="thumb lthumb-wrap" data-action="play">${thumbHtml(c)}<span class="dur">${c.duration ? fmtDur(c.duration) : ''}</span><div class="playov">▶</div></div>
+              <div class="ct-row"><span class="ct-time">${clipTime(c)}</span><span class="ct-artist">${esc(clipArtist(c))}</span></div>
+              <div class="ct-actions">
+                <button class="btn sm ghost" data-action="clip-edit" title="Change stage or time">Edit</button>
+                <button class="btn sm ghost" data-action="clip-folder" title="Show the file">Show file</button>
+                <button class="btn sm ghost danger" data-action="clip-remove" title="Remove from the app (keeps the file)">✕</button>
+              </div>
+            </div>`).join('')}</div></div>`).join('')}`;
+    }).join('');
+  }
+  return html;
+}
+
+/* thumbnails are made once from the video itself and kept small */
+const thumbQueue = new Set();
+let thumbBusy = false;
+function queueThumbs() {
+  if (!bridge.clips) return;
+  for (const c of sets()) if (isClip(c) && !c.thumb && !c.thumbFailed) thumbQueue.add(c.id);
+  pumpThumbs();
+}
+async function pumpThumbs() {
+  if (thumbBusy) return;
+  const id = thumbQueue.values().next().value;
+  if (!id) return;
+  thumbQueue.delete(id);
+  thumbBusy = true;
+  try {
+    await makeThumb(state.sets[id]);
+  } finally {
+    thumbBusy = false;
+    pumpThumbs();
+  }
+}
+function makeThumb(c) {
+  return new Promise((resolve) => {
+    if (!c) return resolve();
+    bridge.clips.register(c.id, c.file).then(() => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.preload = 'auto';
+      const finish = (ok) => {
+        clearTimeout(timer);
+        if (!ok) c.thumbFailed = true;
+        v.removeAttribute('src');
+        v.load();
+        save();
+        resolve();
+      };
+      const timer = setTimeout(() => finish(false), 15000);
+      v.onloadedmetadata = () => {
+        if (!c.duration && isFinite(v.duration)) {
+          c.duration = v.duration;
+          document.querySelectorAll(`[data-id="${c.id}"] .dur`).forEach((e) => (e.textContent = fmtDur(c.duration)));
+        }
+        v.currentTime = Math.min(1.5, (v.duration || 3) / 3);
+      };
+      v.onseeked = () => {
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = 320;
+          cv.height = 180;
+          const g = cv.getContext('2d');
+          g.fillStyle = '#000';
+          g.fillRect(0, 0, 320, 180);
+          const r = Math.max(320 / v.videoWidth, 180 / v.videoHeight);
+          g.drawImage(v, (320 - v.videoWidth * r) / 2, (180 - v.videoHeight * r) / 2, v.videoWidth * r, v.videoHeight * r);
+          c.thumb = cv.toDataURL('image/jpeg', 0.72);
+          document.querySelectorAll(`[data-id="${c.id}"] img.lthumb`).forEach((i) => (i.src = c.thumb));
+          finish(true);
+        } catch {
+          finish(false);
+        }
+      };
+      v.onerror = () => finish(false);
+      v.src = `/media/${encodeURIComponent(c.id)}`;
+    });
+  });
+}
+
+/* drag videos into the window */
+document.addEventListener('dragover', (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dropping');
+});
+document.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dropping');
+  if (!bridge.clips) return;
+  const paths = [...e.dataTransfer.files].map((f) => bridge.clips.pathForFile(f)).filter(Boolean);
+  if (!paths.length) return;
+  const list = await bridge.clips.probe(paths);
+  if (!list.length) return toast('Only video files can be imported');
+  addProbed(list);
+});
+
+/* ---------- app updates ---------- */
+let updateStatus = null;
+function drawUpdate() {
+  const st = updateStatus;
+  const pill = $('#update-pill');
+  if (pill) {
+    const ready = st && st.state === 'ready';
+    pill.hidden = !ready;
+    if (ready) pill.innerHTML = `<span>Version ${esc(st.next)} is ready</span><button class="btn sm primary" data-action="update-install">Restart</button>`;
+  }
+  const box = $('#update-box');
+  if (!box) return;
+  if (!bridge.update) {
+    box.textContent = 'Updates work in the installed app.';
+    return;
+  }
+  const line = {
+    checking: 'Checking for updates…',
+    downloading: `Downloading version ${esc(st?.next || '')}… ${st?.percent || 0}%`,
+    ready: `Version ${esc(st?.next || '')} is downloaded and installs when you restart.`,
+    current: 'You have the latest version.',
+    error: `Couldn't check for updates: ${esc(st?.error || '')}`,
+    dev: 'Updates are off when the app runs from source code (npm start).',
+  }[st?.state] || '';
+  const busy = st?.state === 'checking' || st?.state === 'downloading';
+  box.innerHTML = `<div class="uv">Version <b>${esc(st?.version || '')}</b></div><div class="us">${line}</div>
+    <div class="toolbar">${st?.state === 'ready'
+      ? '<button class="btn primary" data-action="update-install">Restart and update</button>'
+      : `<button class="btn" data-action="update-check" ${busy ? 'disabled' : ''}>Check for updates</button>`}</div>`;
+}

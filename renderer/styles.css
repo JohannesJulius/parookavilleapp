@@ -288,3 +288,41 @@ textarea.input { min-height: 120px; resize: vertical; font-family: ui-monospace,
 .muted { color: var(--muted); }
 .modal.is-slot [data-f="end"]:placeholder-shown { color: var(--dim); }
 .auto-hint { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--dim); }
+
+/* ---------- my videos ---------- */
+.count.hot { background: var(--grad); color: #1a0e12; font-weight: 700; }
+.sec-h { font-size: 15px; margin: 26px 0 12px; font-weight: 700; }
+.sec-h:first-of-type { margin-top: 6px; }
+.clip-form { grid-template-columns: 1.4fr 1fr .7fr .8fr 1.4fr; }
+.meta .warn { color: var(--amber); }
+.lthumb-wrap { background: #000 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%236b6683'%3E%3Cpath d='M4 6h11a1 1 0 0 1 1 1v3.5l4-2.5v8l-4-2.5V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z'/%3E%3C/svg%3E") center / 34px no-repeat; }
+img.lthumb:not([src]) { visibility: hidden; }
+.stage-group { margin-bottom: 18px; }
+.sg-h { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.sg-h .dot { width: 9px; height: 9px; border-radius: 50%; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.clip-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; transition: border-color .15s; }
+.clip-tile:hover { border-color: var(--line-2); }
+.clip-tile.playing { border-color: rgba(255,79,139,.6); }
+.ct-row { display: flex; gap: 8px; align-items: baseline; margin: 8px 2px 2px; min-width: 0; }
+.ct-time { font-weight: 750; font-variant-numeric: tabular-nums; }
+.ct-artist { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-actions { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.clip-tile:hover .ct-actions { opacity: 1; }
+.clipmark {
+  position: absolute; right: 2px; width: 58px; z-index: 2; cursor: pointer; border-radius: 6px;
+  background: rgba(255,255,255,.92); color: #16131f; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums;
+  display: flex; align-items: flex-start; gap: 3px; padding: 2px 5px; box-shadow: 0 3px 10px rgba(0,0,0,.4); overflow: hidden;
+}
+.clipmark .cm-ico { color: var(--pink); font-size: 9px; line-height: 15px; }
+.clipmark:hover, .clipmark.playing { background: #fff; outline: 2px solid var(--pink); }
+#local-video { width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
+.player.local #local-video { display: block; }
+.update-pill { margin: 0 4px 6px; padding: 8px 10px; border-radius: 10px; font-size: 12px; background: rgba(255,79,139,.1); border: 1px solid rgba(255,79,139,.35); display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.update-pill[hidden] { display: none; }
+.update-box .uv { font-size: 14px; margin-bottom: 4px; }
+.update-box .us { color: var(--muted); font-size: 12.5px; margin-bottom: 12px; min-height: 16px; }
+body.dropping::after {
+  content: 'Drop videos to import them'; position: fixed; inset: 16px; z-index: 100; border: 2px dashed var(--pink); border-radius: 20px;
+  background: rgba(11,10,18,.85); display: grid; place-items: center; font-size: 22px; font-weight: 700; color: var(--text); pointer-events: none;
+}

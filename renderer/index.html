@@ -24,18 +24,20 @@
       <button data-view="inbox" class="nav-item"><span class="ico">⬇</span>Inbox<span class="count" id="c-inbox"></span></button>
       <button data-view="timetable" class="nav-item"><span class="ico">▦</span>Timetable<span class="count" id="c-sorted"></span></button>
       <button data-view="library" class="nav-item"><span class="ico">☰</span>Library</button>
+      <button data-view="clips" class="nav-item"><span class="ico">●</span>My videos<span class="count" id="c-clips"></span></button>
       <button data-view="hidden" class="nav-item"><span class="ico">⊘</span>Dismissed<span class="count" id="c-hidden"></span></button>
       <div class="nav-spacer"></div>
       <button data-view="settings" class="nav-item"><span class="ico">⚙</span>Settings</button>
     </nav>
 
+    <div class="update-pill" id="update-pill" hidden></div>
     <div class="search-status" id="search-status"></div>
   </aside>
 
   <main class="main" id="main"></main>
 
   <footer class="player" id="player">
-    <div class="video-wrap" id="video-wrap"><div id="yt"></div><div class="video-empty">No set playing</div></div>
+    <div class="video-wrap" id="video-wrap"><video id="local-video" playsinline></video><div class="video-empty">No set playing</div></div>
     <div class="np">
       <div class="np-artist" id="np-artist">Pick a set</div>
       <div class="np-sub" id="np-sub">Click a block in the timetable to tune in</div>

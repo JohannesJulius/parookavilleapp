@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { searchAll } = require('./youtube');
 const setupPlayer = require('./player-main');
+const setupUpdater = require('./updater');
+const clips = require('./clips');
 
 let win;
 let server;
@@ -16,15 +18,24 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const storePath = () => path.join(app.getPath('userData'), 'parookaville-sets.json');
 
+// id -> file path of your own videos, so the player can stream only those files.
+const mediaFiles = new Map();
+function indexMedia(data) {
+  for (const s of Object.values((data && data.sets) || {})) if (s.kind === 'clip' && s.file) mediaFiles.set(s.id, s.file);
+}
+
 function readStore() {
   try {
-    return JSON.parse(fs.readFileSync(storePath(), 'utf8'));
+    const data = JSON.parse(fs.readFileSync(storePath(), 'utf8'));
+    indexMedia(data);
+    return data;
   } catch {
     return null;
   }
 }
 
 function writeStore(data) {
+  indexMedia(data);
   const p = storePath();
   const tmp = p + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
@@ -45,6 +56,15 @@ function startServer() {
   return new Promise((resolve) => {
     server = http.createServer((req, res) => {
       let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      const media = p.match(/^\/media\/([\w-]+)$/);
+      if (media) {
+        const file = mediaFiles.get(media[1]);
+        if (!file) {
+          res.writeHead(404);
+          return res.end();
+        }
+        return clips.serveMedia(req, res, file);
+      }
       if (p === '/') p = '/index.html';
       const file = path.normalize(path.join(root, p));
       if (!file.startsWith(root)) {
@@ -108,7 +128,28 @@ ipcMain.handle('yt:search', async (e, { queries, minSeconds, pages }) => {
   });
 });
 
+ipcMain.handle('clips:pick', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Import your videos',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Videos', extensions: clips.VIDEO_EXT }],
+  });
+  return r.canceled ? [] : r.filePaths.map(clips.probe);
+});
+ipcMain.handle('clips:probe', (_e, files) =>
+  (files || []).filter((f) => new RegExp(`\\.(${clips.VIDEO_EXT.join('|')})$`, 'i').test(f)).map(clips.probe)
+);
+ipcMain.handle('clips:register', (_e, id, file) => {
+  if (/^clip-[\w-]+$/.test(id) && typeof file === 'string') mediaFiles.set(id, file);
+});
+ipcMain.handle('clips:exists', (_e, file) => typeof file === 'string' && fs.existsSync(file));
+ipcMain.handle('clips:reveal', (_e, file) => {
+  if (typeof file === 'string' && fs.existsSync(file)) shell.showItemInFolder(file);
+});
+ipcMain.handle('app:version', () => app.getVersion());
+
 setupPlayer(ipcMain, () => win);
+setupUpdater(ipcMain, () => win, app);
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => {
